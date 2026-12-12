@@ -16,7 +16,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      # serve the app at the site root and also at /web/ so older links keep working
+      - run: |
+          mkdir -p _site/web
+          cp -r web/. _site/
+          cp -r web/. _site/web/
+          touch _site/.nojekyll
       - uses: actions/upload-pages-artifact@v3
-        with: { path: web }
+        with: { path: _site }
       - id: d
         uses: actions/deploy-pages@v4
