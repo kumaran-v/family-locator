@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2563eb">
+<title>Family Locator</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="leaflet/leaflet.css">
+<script src="leaflet/leaflet.js"></script>
+<style>
+  :root { --blue:#2563eb; --green:#16a34a; --red:#dc2626; --gray:#6b7280; --bg:#f8fafc; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:#0f172a; }
+  .screen { display:none; min-height:100%; }
+  .screen.on { display:flex; flex-direction:column; }
+  .center { max-width:440px; margin:0 auto; padding:24px 20px; width:100%; }
+  h1 { font-size:24px; margin:8px 0 4px; } h2 { font-size:19px; margin:0 0 8px; }
+  p { line-height:1.5; color:#334155; }
+  .muted { color:var(--gray); font-size:14px; }
+  button, .btn { font:inherit; font-weight:600; border:0; border-radius:12px; padding:14px 16px; width:100%; cursor:pointer; background:var(--blue); color:#fff; margin:6px 0; }
+  button.secondary { background:#e2e8f0; color:#0f172a; }
+  button.danger { background:#fee2e2; color:var(--red); }
+  button.small { width:auto; padding:8px 12px; font-size:14px; margin:0; border-radius:9px; }
+  button:disabled { opacity:.55; }
+  input { font:inherit; width:100%; padding:13px 14px; border:1px solid #cbd5e1; border-radius:12px; margin:6px 0; background:#fff; }
+  input.code { text-transform:uppercase; letter-spacing:2px; font-family: ui-monospace, monospace; }
+  .card { background:#fff; border:1px solid #e2e8f0; border-radius:16px; padding:16px; margin:12px 0; }
+  .codebox { font-family: ui-monospace, monospace; font-size:22px; letter-spacing:2px; text-align:center; background:#eff6ff; border-radius:12px; padding:12px; margin:8px 0; user-select:all; }
+  .err { color:var(--red); font-size:14px; min-height:18px; }
+  /* parent */
+  #parent { height:100%; }
+  #topbar { display:flex; align-items:center; gap:8px; padding:10px 12px; background:#fff; border-bottom:1px solid #e2e8f0; }
+  #topbar b { flex:1; }
+  #map { flex:1; min-height:300px; }
+  #people { background:#fff; max-height:42vh; overflow:auto; border-top:1px solid #e2e8f0; }
+  .person { display:flex; align-items:center; gap:10px; padding:12px; border-bottom:1px solid #f1f5f9; }
+  .person .info { flex:1; min-width:0; cursor:pointer; }
+  .person .name { font-weight:600; }
+  .dot { width:12px; height:12px; border-radius:50%; flex:none; }
+  .actions { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
+  /* phone */
+  .banner { background:var(--green); color:#fff; padding:14px 16px; font-weight:600; text-align:center; }
+  .banner.off { background:var(--gray); }
+  .stat { display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid #f1f5f9; font-size:15px; }
+  .stat:last-child { border:0; }
+</style>
+</head>
+<body>
+
+<!-- ============ HOME ============ -->
+<section id="home" class="screen">
+  <div class="center">
+    <h1>📍 Family Locator</h1>
+    <p>See where your family members are on a map. Each phone shares its location openly, and the person can see that it is shared and can stop at any time.</p>
+    <button onclick="go('parentLogin')">👀 I want to see my family on the map</button>
+    <button class="secondary" onclick="go('phoneJoin')">📱 Share this phone's location</button>
+  </div>
+</section>
+
+<!-- ============ PARENT LOGIN ============ -->
+<section id="parentLogin" class="screen">
+  <div class="center">
+    <h1>See your family</h1>
+    <div class="card">
+      <h2>First time?</h2>
+      <p class="muted">Create a family. You get a secret code: use it to open this map and to add phones.</p>
+      <button onclick="createFamily()">Create my family</button>
+    </div>
+    <div class="card">
+      <h2>Already have a code?</h2>
+      <input id="parentCode" class="code" placeholder="XXXX-XXXX-XXXX" autocomplete="off">
+      <button onclick="openFamily(val('parentCode'))">Open map</button>
+      <div class="err" id="parentErr"></div>
+    </div>
+    <button class="secondary" onclick="go('home')">← Back</button>
+  </div>
+</section>
+
+<!-- ============ PARENT MAP ============ -->
+<section id="parent" class="screen">
+  <div id="topbar">
+    <b>📍 Family Locator</b>
+    <button class="small secondary" onclick="showAdd()">+ Add phone</button>
+    <button class="small secondary" onclick="logoutParent()">Exit</button>
+  </div>
+  <div id="map"></div>
+  <div id="people"></div>
+</section>
+
+<!-- ============ ADD PHONE (parent) ============ -->
+<section id="addPhone" class="screen">
+  <div class="center">
+    <h1>Add a phone</h1>
+    <p>On your son's (or any family member's) Android phone, open this link in <b>Chrome</b>:</p>
+    <div class="card">
+      <div class="codebox" id="joinLink" style="font-size:14px;letter-spacing:0;word-break:break-all"></div>
+      <button onclick="shareJoin()">Share link (WhatsApp, SMS…)</button>
+    </div>
+    <p>Or open this app on the phone, tap <b>Share this phone's location</b>, and type the family code:</p>
+    <div class="codebox" id="familyCodeShow"></div>
+    <p class="muted">Keep this code private. Anyone who has it can see your family's locations.</p>
+    <button class="secondary" onclick="go('parent')">← Back to map</button>
+  </div>
+</section>
+
+<!-- ============ PHONE JOIN ============ -->
+<section id="phoneJoin" class="screen">
+  <div class="center">
+    <h1>Share this phone's location</h1>
+    <input id="joinCode" class="code" placeholder="Family code  XXXX-XXXX-XXXX" autocomplete="off">
+    <input id="joinName" placeholder="Name shown on the map (e.g. Arjun)" maxlength="40">
+    <div class="card">
+      <b>What this does</b>
+      <p class="muted" style="margin:6px 0 0">This phone's location will be visible to whoever has the family code, while this app is open or running. A green bar always shows while sharing is on, and you can stop it at any time.</p>
+    </div>
+    <button onclick="joinFamily()">I agree. Start sharing</button>
+    <div class="err" id="joinErr"></div>
+    <button class="secondary" onclick="go('home')">← Back</button>
+  </div>
+</section>
+
+<!-- ============ PHONE SHARING ============ -->
+<section id="phone" class="screen">
+  <div class="banner" id="shareBanner">● Your location is being shared with your family</div>
+  <div class="center">
+    <h1 id="phoneName"></h1>
+    <div class="card">
+      <div class="stat"><span>Status</span><b id="stStatus">Starting…</b></div>
+      <div class="stat"><span>Last sent</span><b id="stSent">—</b></div>
+      <div class="stat"><span>Accuracy</span><b id="stAcc">—</b></div>
+    </div>
+    <div class="card" id="tipCard">
+      <b>Keep it working</b>
+      <p class="muted" style="margin:6px 0 0">
+        • Install it: Chrome menu ⋮ → <b>Add to Home screen / Install app</b>.<br>
+        • Allow location <b>“While using the app”</b> with <b>Precise</b> on.<br>
+        • A web page can only send location while it is open. For 24/7 sharing with the screen off, use the Android app version.
+      </p>
+    </div>
+    <button id="pauseBtn" class="secondary" onclick="togglePause()">Pause sharing</button>
+    <button class="danger" onclick="leaveFamily()">Stop sharing and remove this phone</button>
+  </div>
+</section>
+
+<script>
+// ---------- config ----------
+const SUPABASE_URL = 'https://llhscpontjqwwcokahjz.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_Isjl2ZHFKD5zAUdWKopqbw_FpEzgkHc'; // public key: safe in the browser; data is protected by the family code
+const SEND_EVERY_MS = 60_000;      // send at least once a minute while open
+const CHECK_EVERY_MS = 10_000;     // ask server whether the parent requested a location
+const PARENT_REFRESH_MS = 10_000;
+
+// ---------- helpers ----------
+const $ = id => document.getElementById(id);
+const val = id => $(id).value.trim();
+const LS = { get:k => JSON.parse(localStorage.getItem('fl_'+k) || 'null'), set:(k,v) => localStorage.setItem('fl_'+k, JSON.stringify(v)), del:k => localStorage.removeItem('fl_'+k) };
+function go(id){ document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id)); if (id === 'parent' && map) setTimeout(() => map.invalidateSize(), 50); }
+async function rpc(fn, args = {}) {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+    method:'POST', headers:{ 'apikey':SUPABASE_KEY, 'Authorization':'Bearer '+SUPABASE_KEY, 'Content-Type':'application/json' },
+    body: JSON.stringify(args)
+  });
+  const t = await r.text(); const j = t ? JSON.parse(t) : null;
+  if (!r.ok) throw new Error((j && j.message) || ('Error ' + r.status));
+  return j;
+}
+function ago(ts){ if(!ts) return 'never'; const s = Math.round((Date.now() - new Date(ts)) / 1000);
+  if (s < 60) return 'just now'; if (s < 3600) return Math.floor(s/60)+' min ago'; if (s < 86400) return Math.floor(s/3600)+' h ago';
+  return new Date(ts).toLocaleString(); }
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const COLORS = ['#2563eb','#dc2626','#16a34a','#9333ea','#ea580c','#0891b2','#db2777','#65a30d'];
+
+// =================== PARENT ===================
+let map, markers = {}, circles = {}, pathLine, parentTimer, people = [];
+async function createFamily(){
+  try { const code = await rpc('family_create'); LS.set('parentCode', code); await openFamily(code, true); }
+  catch(e){ $('parentErr').textContent = e.message; }
+}
+async function openFamily(code, isNew){
+  $('parentErr').textContent = '';
+  try {
+    code = code.toUpperCase();
+    people = await rpc('family_list', { p_code: code });
+    LS.set('parentCode', code);
+    go('parent'); initMap(); render(true);
+    clearInterval(parentTimer); parentTimer = setInterval(refresh, PARENT_REFRESH_MS);
+    if (isNew || people.length === 0) showAdd();
+  } catch(e){ $('parentErr').textContent = e.message; go('parentLogin'); }
+}
+function initMap(){
+  if (map) return;
+  map = L.map('map', { zoomControl:true }).setView([20.6, 78.9], 4);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom:19, attribution:'© OpenStreetMap' }).addTo(map);
+}
+async function refresh(){
+  try { people = await rpc('family_list', { p_code: LS.get('parentCode') }); render(false); } catch(e){ /* keep last view */ }
+}
+function render(fit){
+  const list = $('people'); list.innerHTML = '';
+  if (!people.length) list.innerHTML = '<div class="person"><div class="info muted">No phones yet. Tap “+ Add phone”.</div></div>';
+  const bounds = [];
+  people.forEach((p, i) => {
+    const color = COLORS[i % COLORS.length];
+    const waiting = p.requested_at && (!p.located_at || new Date(p.located_at) < new Date(p.requested_at));
+    const status = p.lat == null ? 'No location yet' :
+      `${ago(p.located_at)} · ±${Math.round(p.accuracy || 0)} m${p.battery != null ? ' · 🔋' + p.battery + '%' : ''}`;
+    const row = document.createElement('div'); row.className = 'person';
+    row.innerHTML = `<span class="dot" style="background:${color}"></span>
+      <div class="info"><div class="name">${esc(p.name)}${p.sharing ? '' : ' <span class="muted">(paused)</span>'}</div>
+      <div class="muted">${waiting ? '⏳ Waiting for phone… ' : ''}${status}</div></div>
+      <div class="actions">
+        <button class="small" data-a="req">Locate now</button>
+        <button class="small secondary" data-a="path">Path</button>
+        <button class="small danger" data-a="del">✕</button></div>`;
+    row.querySelector('.info').onclick = () => p.lat != null && map.setView([p.lat, p.lng], 16);
+    row.querySelector('[data-a=req]').onclick = () => requestNow(p);
+    row.querySelector('[data-a=path]').onclick = () => showPath(p, color);
+    row.querySelector('[data-a=del]').onclick = () => removePhone(p);
+    list.appendChild(row);
+    if (p.lat != null) {
+      const ll = [p.lat, p.lng]; bounds.push(ll);
+      const html = `<b>${esc(p.name)}</b><br>${ago(p.located_at)}<br><a target="_blank" href="https://www.google.com/maps?q=${p.lat},${p.lng}">Open in Google Maps</a>`;
+      if (!markers[p.device_id]) {
+        markers[p.device_id] = L.circleMarker(ll, { radius:10, color:'#fff', weight:3, fillColor:color, fillOpacity:1 }).addTo(map).bindTooltip(esc(p.name), { permanent:true, direction:'top', offset:[0,-10] });
+        circles[p.device_id] = L.circle(ll, { radius:p.accuracy || 0, color, weight:1, fillOpacity:.08 }).addTo(map);
+      }
+      markers[p.device_id].setLatLng(ll).bindPopup(html);
+      circles[p.device_id].setLatLng(ll).setRadius(p.accuracy || 0);
+    }
+  });
+  // drop markers for removed phones
+  Object.keys(markers).forEach(id => { if (!people.find(p => p.device_id === id)) { map.removeLayer(markers[id]); map.removeLayer(circles[id]); delete markers[id]; delete circles[id]; } });
+  if (fit && bounds.length) map.fitBounds(bounds, { padding:[50,50], maxZoom:16 });
+}
+async function requestNow(p){
+  try { await rpc('family_request', { p_code: LS.get('parentCode'), p_device: p.device_id }); await refresh(); }
+  catch(e){ alert(e.message); }
+}
+async function showPath(p, color){
+  try {
+    const pts = await rpc('family_history', { p_code: LS.get('parentCode'), p_device: p.device_id, p_hours: 24 });
+    if (pathLine) map.removeLayer(pathLine);
+    if (!pts.length) return alert('No locations in the last 24 hours.');
+    pathLine = L.polyline(pts.map(x => [x.lat, x.lng]), { color, weight:4, opacity:.7 }).addTo(map);
+    map.fitBounds(pathLine.getBounds(), { padding:[40,40] });
+  } catch(e){ alert(e.message); }
+}
+async function removePhone(p){
+  if (!confirm(`Remove ${p.name} and delete its location history?`)) return;
+  try { await rpc('family_remove', { p_code: LS.get('parentCode'), p_device: p.device_id }); } catch(e){ return alert(e.message); }
+  people = people.filter(x => x.device_id !== p.device_id); render(false);
+}
+function joinUrl(){ return location.origin + location.pathname.replace(/index\.html$/, '') + '?join=' + encodeURIComponent(LS.get('parentCode')); }
+function showAdd(){ $('joinLink').textContent = joinUrl(); $('familyCodeShow').textContent = LS.get('parentCode'); go('addPhone'); }
+function shareJoin(){
+  const text = 'Install Family Locator and share your location with the family: ' + joinUrl();
+  if (navigator.share) navigator.share({ title:'Family Locator', text }).catch(()=>{});
+  else { navigator.clipboard.writeText(text); alert('Link copied'); }
+}
+function logoutParent(){ if (confirm('Exit the map on this device? You will need the family code to open it again.')) { LS.del('parentCode'); clearInterval(parentTimer); go('home'); } }
+
+// =================== PHONE ===================
+let watchId, lastFix, lastSentAt = 0, sending = false, checkTimer, wakeLock, paused = false;
+async function joinFamily(){
+  $('joinErr').textContent = '';
+  const code = val('joinCode').toUpperCase(), name = val('joinName');
+  if (!code || !name) return $('joinErr').textContent = 'Enter the family code and a name.';
+  if (!('geolocation' in navigator)) return $('joinErr').textContent = 'This browser cannot share location.';
+  try {
+    const [d] = await rpc('family_join', { p_code: code, p_name: name });
+    LS.set('device', { id: d.device_id, token: d.device_token, name });
+    startSharing();
+  } catch(e){ $('joinErr').textContent = e.message; }
+}
+function startSharing(){
+  const dev = LS.get('device'); $('phoneName').textContent = '📱 ' + dev.name;
+  paused = !!LS.get('paused'); go('phone'); updatePauseUi();
+  if (!paused) startWatch();
+  clearInterval(checkTimer); checkTimer = setInterval(checkRequest, CHECK_EVERY_MS); checkRequest();
+  keepAwake();
+}
+function startWatch(){
+  if (watchId != null) return;
+  $('stStatus').textContent = 'Getting location…';
+  watchId = navigator.geolocation.watchPosition(onFix, onGeoErr, { enableHighAccuracy:true, maximumAge:15000, timeout:30000 });
+}
+function stopWatch(){ if (watchId != null) navigator.geolocation.clearWatch(watchId); watchId = null; }
+function onGeoErr(e){
+  $('stStatus').textContent = e.code === 1 ? '⚠ Location permission denied' : '⚠ ' + e.message;
+  if (e.code === 1) $('stStatus').style.color = 'var(--red)';
+}
+function onFix(pos){
+  const moved = lastFix ? distance(lastFix.coords, pos.coords) : Infinity;
+  lastFix = pos; $('stAcc').textContent = '±' + Math.round(pos.coords.accuracy) + ' m';
+  // send if moved > 50 m, or a minute has passed
+  if (moved > 50 || Date.now() - lastSentAt > SEND_EVERY_MS) send(pos);
+}
+async function send(pos){
+  if (sending || paused) return; sending = true;
+  const dev = LS.get('device');
+  try {
+    let battery = null;
+    try { if (navigator.getBattery) battery = Math.round((await navigator.getBattery()).level * 100); } catch(_){}
+    await rpc('family_report', { p_device: dev.id, p_token: dev.token, p_lat: pos.coords.latitude, p_lng: pos.coords.longitude,
+      p_accuracy: Math.round(pos.coords.accuracy), p_battery: battery });
+    lastSentAt = Date.now(); $('stSent').textContent = new Date().toLocaleTimeString();
+    $('stStatus').textContent = '✅ Sharing'; $('stStatus').style.color = '';
+  } catch(e){
+    if (e.message === 'Unknown device') return removedByParent();
+    $('stStatus').textContent = '⚠ Offline, will retry';
+  } finally { sending = false; }
+}
+async function checkRequest(){
+  const dev = LS.get('device'); if (!dev) return;
+  try {
+    const wanted = await rpc('family_check', { p_device: dev.id, p_token: dev.token, p_sharing: !paused });
+    if (wanted && !paused) {
+      // parent asked: take a fresh reading and send it
+      navigator.geolocation.getCurrentPosition(p => { lastFix = p; send(p); }, onGeoErr, { enableHighAccuracy:true, maximumAge:0, timeout:30000 });
+    }
+  } catch(e){ if (e.message === 'Unknown device') removedByParent(); }
+  // safety net: resend the latest fix every minute even if not moving
+  if (!paused && lastFix && Date.now() - lastSentAt > SEND_EVERY_MS) send(lastFix);
+}
+function togglePause(){
+  paused = !paused; LS.set('paused', paused); updatePauseUi();
+  if (paused) stopWatch(); else startWatch();
+  checkRequest();
+}
+function updatePauseUi(){
+  $('shareBanner').textContent = paused ? '⏸ Sharing is paused' : '● Your location is being shared with your family';
+  $('shareBanner').classList.toggle('off', paused);
+  $('pauseBtn').textContent = paused ? 'Resume sharing' : 'Pause sharing';
+  if (paused) $('stStatus').textContent = 'Paused';
+}
+async function leaveFamily(){
+  if (!confirm('Stop sharing and remove this phone from the family?')) return;
+  const dev = LS.get('device'); try { await rpc('family_leave', { p_device: dev.id, p_token: dev.token }); } catch(_){}
+  resetPhone();
+}
+function removedByParent(){ resetPhone(); alert('This phone was removed from the family. Location sharing has stopped.'); }
+function resetPhone(){ stopWatch(); clearInterval(checkTimer); LS.del('device'); LS.del('paused'); go('home'); }
+async function keepAwake(){ // keeps the page alive while open on screen
+  try { if ('wakeLock' in navigator && document.visibilityState === 'visible') wakeLock = await navigator.wakeLock.request('screen'); } catch(_){}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && LS.get('device')) { keepAwake(); checkRequest(); } });
+function distance(a, b){ const R = 6371000, r = x => x * Math.PI / 180;
+  const dLat = r(b.latitude - a.latitude), dLng = r(b.longitude - a.longitude);
+  const h = Math.sin(dLat/2)**2 + Math.cos(r(a.latitude)) * Math.cos(r(b.latitude)) * Math.sin(dLng/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(h)); }
+
+// =================== START ===================
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+const joinParam = new URLSearchParams(location.search).get('join');
+if (LS.get('device')) startSharing();
+else if (joinParam) { $('joinCode').value = joinParam; go('phoneJoin'); }
+else if (LS.get('parentCode')) openFamily(LS.get('parentCode'));
+else go('home');
+</script>
+</body>
+</html>
