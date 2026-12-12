@@ -1,8 +1,11 @@
 name: Build APK
 on:
   push:
+    branches: [main]
     paths: ['android/**', '.github/workflows/build-apk.yml']
   workflow_dispatch:
+permissions:
+  contents: write   # to publish the APK as a release download
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -14,7 +17,14 @@ jobs:
         with: { gradle-version: '8.11.1' }
       - run: gradle :app:assembleRelease
         working-directory: android
+      - run: cp android/app/build/outputs/apk/release/*.apk FamilyLocator.apk
       - uses: actions/upload-artifact@v4
-        with:
-          name: FamilyLocator-apk
-          path: android/app/build/outputs/apk/release/*.apk
+        with: { name: FamilyLocator-apk, path: FamilyLocator.apk }
+      # fixed download link: https://github.com/<owner>/<repo>/releases/latest/download/FamilyLocator.apk
+      - name: Publish as latest release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest FamilyLocator.apk --latest \
+            --title "Family Locator (Android)" \
+            --notes "Install on the phone that will share its location. Built from ${GITHUB_SHA::7}."
