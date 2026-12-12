@@ -49,5 +49,6 @@ Write down the family code (XXXX-XXXX-XXXX) and keep it private: anyone with it 
 
 ## Using the map
 * Each phone appears as a coloured dot with its name. The list shows when it was last seen, accuracy and battery.
-* **Locate now** asks the phone for a fresh position. The web app answers within about 10 s if it is open; the Android app within about 15 s.
+* **Locate now** asks the phone for an exact GPS position. The Android app answers within about 1–2 minutes; the web app within about 10 s, but only while it is open.
+* The Android app sends a Wi-Fi / mobile-tower location (about 20–100 m) every 20 minutes and uses GPS only for Locate now, to save battery.
 * **Path** draws the last 24 hours. **✕** removes a phone and deletes its history.

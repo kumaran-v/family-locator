@@ -214,7 +214,7 @@ function render(fit){
     const row = document.createElement('div'); row.className = 'person';
     row.innerHTML = `<span class="dot" style="background:${color}"></span>
       <div class="info"><div class="name">${esc(p.name)}${p.sharing ? '' : ' <span class="muted">(paused)</span>'}</div>
-      <div class="muted">${waiting ? '⏳ Waiting for phone… ' : ''}${status}</div>
+      <div class="muted">${waiting ? '⏳ Getting exact location (up to 2 min)… ' : ''}${status}</div>
       <div class="muted" style="font-size:12px">${appState(p)}</div></div>
       <div class="actions">
         <button class="small" data-a="req">Locate now</button>
@@ -240,10 +240,10 @@ function render(fit){
   Object.keys(markers).forEach(id => { if (!people.find(p => p.device_id === id)) { map.removeLayer(markers[id]); map.removeLayer(circles[id]); delete markers[id]; delete circles[id]; } });
   if (fit && bounds.length) map.fitBounds(bounds, { padding:[50,50], maxZoom:16 });
 }
-function appState(p){ // the phone app checks in every ~20 s while it is running
+function appState(p){ // the Android app checks in about once a minute while it is running
   if (!p.last_check) return '';
   const s = (Date.now() - new Date(p.last_check)) / 1000;
-  return s < 120 ? '🟢 App running' : `<span style="color:var(--red)">⚠ App stopped · last active ${ago(p.last_check)}</span>`;
+  return s < 180 ? '🟢 App running' : `<span style="color:var(--red)">⚠ App stopped · last active ${ago(p.last_check)}</span>`;
 }
 async function requestNow(p){
   try { await rpc('family_request', { p_code: LS.get('parentCode'), p_device: p.device_id }); await refresh(); }
