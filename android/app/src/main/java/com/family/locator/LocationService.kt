@@ -6,6 +6,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.AlarmManager
+import android.os.PowerManager
+import android.os.SystemClock
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -28,17 +31,33 @@ class LocationService : Service(), LocationListener {
     companion object {
         const val CHANNEL = "sharing"
         const val NOTIF_ID = 1
-        const val CHECK_MS = 15_000L         // how often to ask "did the parent request a location?"
+        const val CHECK_MS = 20_000L         // how often to ask "did the parent request a location?"
         const val HEARTBEAT_MS = 5 * 60_000L // send at least every 5 minutes even when not moving
         const val MIN_MOVE_M = 50f
         @Volatile var running = false
         @Volatile var lastStatus = "Starting…"
+        const val EXTRA_PING = "ping"
+        const val WATCHDOG_MS = 15 * 60_000L // wake the phone and send a location at least this often
+
+        /** Alarm that fires even in deep sleep; restarts the service if Android killed it and forces a fresh send. */
+        fun scheduleWatchdog(c: Context, delayMs: Long = WATCHDOG_MS) {
+            val am = c.getSystemService(AlarmManager::class.java) ?: return
+            val pi = PendingIntent.getBroadcast(c, 7, Intent(c, BootReceiver::class.java).setAction(BootReceiver.ACTION_WATCHDOG),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + delayMs, pi)
+        }
+        fun cancelWatchdog(c: Context) {
+            val am = c.getSystemService(AlarmManager::class.java) ?: return
+            val pi = PendingIntent.getBroadcast(c, 7, Intent(c, BootReceiver::class.java).setAction(BootReceiver.ACTION_WATCHDOG),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE) ?: return
+            am.cancel(pi)
+        }
 
         fun start(c: Context) {
             val i = Intent(c, LocationService::class.java)
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
         }
-        fun stop(c: Context) { c.stopService(Intent(c, LocationService::class.java)) }
+        fun stop(c: Context) { cancelWatchdog(c); c.stopService(Intent(c, LocationService::class.java)) }
     }
 
     private val io = Executors.newSingleThreadExecutor()
@@ -47,6 +66,7 @@ class LocationService : Service(), LocationListener {
     private var last: Location? = null
     private var lastSent: Location? = null
     private var lastSentAt = 0L
+    private var wake: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -63,8 +83,12 @@ class LocationService : Service(), LocationListener {
         val n = notification("Your location is being shared with your family")
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         else startForeground(NOTIF_ID, n)
+        scheduleWatchdog(this)
         if (!running) {
             running = true
+            // keep the CPU running with the screen off so the request checks keep happening
+            wake = (getSystemService(POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FamilyLocator:sharing").apply { setReferenceCounted(false); acquire() }
             try {
                 for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
                     if (lm.isProviderEnabled(p)) lm.requestLocationUpdates(p, 30_000L, 25f, this, Looper.getMainLooper())
@@ -72,6 +96,8 @@ class LocationService : Service(), LocationListener {
                 last = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
             } catch (e: SecurityException) { lastStatus = "Location permission missing" }
             handler.post(tick)
+        } else if (intent?.getBooleanExtra(EXTRA_PING, false) == true) {
+            freshFix()
         }
         return START_STICKY
     }
@@ -141,8 +167,15 @@ class LocationService : Service(), LocationListener {
             .build()
     }
 
+    /** Some phones (Vivo, Xiaomi, Oppo…) kill the service when the app is swiped away: come back shortly after. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (Prefs.deviceId(this) != null) scheduleWatchdog(this, 3_000L)
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         running = false
+        try { wake?.release() } catch (_: Exception) {}
         handler.removeCallbacksAndMessages(null)
         try { lm.removeUpdates(this) } catch (_: Exception) {}
         io.shutdown()
