@@ -153,7 +153,7 @@
 // ---------- config ----------
 const SUPABASE_URL = 'https://llhscpontjqwwcokahjz.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_Isjl2ZHFKD5zAUdWKopqbw_FpEzgkHc'; // public key: safe in the browser; data is protected by the family code
-const SEND_EVERY_MS = 60_000;      // send at least once a minute while open
+const SEND_EVERY_MS = 6 * 60 * 60_000; // routine update every 6 hours; otherwise only when the parent taps Locate now
 const CHECK_EVERY_MS = 10_000;     // ask server whether the parent requested a location
 const PARENT_REFRESH_MS = 10_000;
 
@@ -273,7 +273,7 @@ function shareJoin(){
 function logoutParent(){ if (confirm('Exit the map on this device? You will need the family code to open it again.')) { LS.del('parentCode'); clearInterval(parentTimer); go('home'); } }
 
 // =================== PHONE ===================
-let watchId, lastFix, lastSentAt = 0, sending = false, checkTimer, wakeLock, paused = false;
+let lastFix, lastSentAt = Number(LS.get('lastSent') || 0), fixing = false, sending = false, checkTimer, wakeLock, paused = false;
 async function joinFamily(){
   $('joinErr').textContent = '';
   const code = val('joinCode').toUpperCase(), name = val('joinName');
@@ -292,21 +292,24 @@ function startSharing(){
   clearInterval(checkTimer); checkTimer = setInterval(checkRequest, CHECK_EVERY_MS); checkRequest();
   keepAwake();
 }
-function startWatch(){
-  if (watchId != null) return;
-  $('stStatus').textContent = 'Getting location…';
-  watchId = navigator.geolocation.watchPosition(onFix, onGeoErr, { enableHighAccuracy:true, maximumAge:15000, timeout:30000 });
+// No continuous tracking: one reading every 6 hours, or one exact reading when the parent taps Locate now.
+function overdue(){ return Date.now() - lastSentAt >= SEND_EVERY_MS; }
+function startWatch(){ if (!paused && overdue()) takeFix(false); }
+function stopWatch(){}
+function takeFix(precise){
+  if (fixing || paused) return; fixing = true;
+  $('stStatus').textContent = precise ? 'Getting exact location…' : 'Getting location…';
+  navigator.geolocation.getCurrentPosition(p => { fixing = false; onFix(p); },
+    e => { fixing = false; onGeoErr(e); },
+    { enableHighAccuracy: precise, maximumAge: precise ? 0 : 10 * 60_000, timeout: 60_000 });
 }
-function stopWatch(){ if (watchId != null) navigator.geolocation.clearWatch(watchId); watchId = null; }
 function onGeoErr(e){
   $('stStatus').textContent = e.code === 1 ? '⚠ Location permission denied' : '⚠ ' + e.message;
   if (e.code === 1) $('stStatus').style.color = 'var(--red)';
 }
 function onFix(pos){
-  const moved = lastFix ? distance(lastFix.coords, pos.coords) : Infinity;
   lastFix = pos; $('stAcc').textContent = '±' + Math.round(pos.coords.accuracy) + ' m';
-  // send if moved > 50 m, or a minute has passed
-  if (moved > 50 || Date.now() - lastSentAt > SEND_EVERY_MS) send(pos);
+  send(pos);
 }
 async function send(pos){
   if (sending || paused) return; sending = true;
@@ -316,8 +319,8 @@ async function send(pos){
     try { if (navigator.getBattery) battery = Math.round((await navigator.getBattery()).level * 100); } catch(_){}
     await rpc('family_report', { p_device: dev.id, p_token: dev.token, p_lat: pos.coords.latitude, p_lng: pos.coords.longitude,
       p_accuracy: Math.round(pos.coords.accuracy), p_battery: battery });
-    lastSentAt = Date.now(); $('stSent').textContent = new Date().toLocaleTimeString();
-    $('stStatus').textContent = '✅ Sharing'; $('stStatus').style.color = '';
+    lastSentAt = Date.now(); LS.set('lastSent', lastSentAt); $('stSent').textContent = new Date().toLocaleTimeString();
+    $('stStatus').textContent = '✅ Sent · next in 6 h or when asked'; $('stStatus').style.color = '';
   } catch(e){
     if (e.message === 'Unknown device') return removedByParent();
     $('stStatus').textContent = '⚠ Offline, will retry';
@@ -328,12 +331,10 @@ async function checkRequest(){
   try {
     const wanted = await rpc('family_check', { p_device: dev.id, p_token: dev.token, p_sharing: !paused });
     if (wanted && !paused) {
-      // parent asked: take a fresh reading and send it
-      navigator.geolocation.getCurrentPosition(p => { lastFix = p; send(p); }, onGeoErr, { enableHighAccuracy:true, maximumAge:0, timeout:30000 });
+      takeFix(true); // parent asked: one exact reading
     }
   } catch(e){ if (e.message === 'Unknown device') removedByParent(); }
-  // safety net: resend the latest fix every minute even if not moving
-  if (!paused && lastFix && Date.now() - lastSentAt > SEND_EVERY_MS) send(lastFix);
+  if (!paused && overdue()) takeFix(false);
 }
 function togglePause(){
   paused = !paused; LS.set('paused', paused); updatePauseUi();
@@ -352,7 +353,7 @@ async function leaveFamily(){
   resetPhone();
 }
 function removedByParent(){ resetPhone(); alert('This phone was removed from the family. Location sharing has stopped.'); }
-function resetPhone(){ stopWatch(); clearInterval(checkTimer); LS.del('device'); LS.del('paused'); go('home'); }
+function resetPhone(){ stopWatch(); clearInterval(checkTimer); LS.del('device'); LS.del('paused'); LS.del('lastSent'); go('home'); }
 async function keepAwake(){ // keeps the page alive while open on screen
   try { if ('wakeLock' in navigator && document.visibilityState === 'visible') wakeLock = await navigator.wakeLock.request('screen'); } catch(_){}
 }

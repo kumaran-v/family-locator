@@ -25,7 +25,7 @@ import java.util.concurrent.Executors
 
 /**
  * Battery-saving location sharing, shown with a permanent notification while it runs.
- *  - Every 20 minutes: one Wi-Fi / mobile-tower fix (no GPS), sent to the family map.
+ *  - Every 6 hours: one Wi-Fi / mobile-tower fix (no GPS), sent to the family map.
  *  - Every minute: asks the server whether the parent tapped "Locate now";
  *    if so, takes one GPS fix (falls back to Wi-Fi/tower if GPS can't get one) and sends it.
  * GPS is never left running.
@@ -35,7 +35,8 @@ class LocationService : Service() {
         const val CHANNEL = "sharing"
         const val NOTIF_ID = 1
         const val CHECK_MS = 60_000L              // look for "Locate now" once a minute
-        const val ROUTINE_MS = 20 * 60_000L       // routine update every 20 minutes
+        const val ROUTINE_MS = 6 * 60 * 60_000L   // routine update every 6 hours
+        const val WATCHDOG_MS = 20 * 60_000L      // restart the service if Android stopped it
         const val NETWORK_TIMEOUT_MS = 30_000L
         const val GPS_TIMEOUT_MS = 60_000L
         const val EXTRA_PING = "ping"
@@ -43,7 +44,7 @@ class LocationService : Service() {
         @Volatile var lastStatus = "Starting…"
 
         /** Alarm that fires even in deep sleep: restarts the service if Android stopped it, and sends if overdue. */
-        fun scheduleWatchdog(c: Context, delayMs: Long = ROUTINE_MS) {
+        fun scheduleWatchdog(c: Context, delayMs: Long = WATCHDOG_MS) {
             val am = c.getSystemService(AlarmManager::class.java) ?: return
             am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + delayMs, watchdogIntent(c))
         }
@@ -63,7 +64,10 @@ class LocationService : Service() {
     private val io = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var lm: LocationManager
-    private var lastSentAt = 0L
+    // saved on the phone so a restart doesn't trigger an extra send before the 6 hours are up
+    private var lastSentAt: Long
+        get() = Prefs.lastSent(this)
+        set(v) = Prefs.setLastSent(this, v)
     private var fixing = false
     private var wake: PowerManager.WakeLock? = null
 

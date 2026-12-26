@@ -59,5 +59,7 @@ object Prefs {
     fun name(c: Context) = p(c).getString("name", null)
     fun save(c: Context, id: String, token: String, name: String) =
         p(c).edit().putString("id", id).putString("token", token).putString("name", name).apply()
+    fun lastSent(c: Context) = p(c).getLong("last_sent", 0L)
+    fun setLastSent(c: Context, t: Long) = p(c).edit().putLong("last_sent", t).apply()
     fun clear(c: Context) = p(c).edit().clear().apply()
 }
